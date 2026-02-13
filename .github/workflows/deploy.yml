@@ -1,0 +1,256 @@
+# =============================================================================
+# Deploy Workflow
+# =============================================================================
+# End-to-end deployment pipeline triggered on push to main.
+#
+# Jobs:
+#   1. lint-and-test    -- Python linting (flake8, black) and pytest
+#   2. terraform-plan   -- Terraform plan on PRs / apply on merge to main
+#   3. dbt-deploy       -- dbt run + test against the prod target
+#   4. deploy-dashboard -- Build and push the Streamlit Docker image
+#
+# Each job uses GitHub environments (dev / production) to enforce approval
+# gates and isolate secrets.
+# =============================================================================
+
+name: Deploy Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+# ── Shared environment variables ────────────────────────────────────────────
+env:
+  PYTHON_VERSION: "3.11"
+  DOCKER_REGISTRY: ${{ secrets.DOCKER_REGISTRY }}        # e.g. ghcr.io/your-org
+  IMAGE_NAME: dataflow-pro-dashboard
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# JOB 1 -- Lint & Test
+# ═══════════════════════════════════════════════════════════════════════════════
+jobs:
+  lint-and-test:
+    name: Lint & Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      - name: Lint with flake8
+        run: flake8 ingestion/src/ dashboard/ scripts/ --max-line-length=120 --statistics
+
+      - name: Check formatting with black
+        run: black --check --diff ingestion/src/ dashboard/ scripts/
+
+      - name: Run pytest (ingestion tests)
+        run: pytest ingestion/tests/ -v --tb=short --junitxml=reports/pytest-results.xml
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-results
+          path: reports/pytest-results.xml
+
+  # ═══════════════════════════════════════════════════════════════════════════
+  # JOB 2 -- Terraform
+  # ═══════════════════════════════════════════════════════════════════════════
+  terraform-plan:
+    name: Terraform Plan
+    runs-on: ubuntu-latest
+    needs: [lint-and-test]
+    if: github.event_name == 'pull_request'
+    defaults:
+      run:
+        working-directory: infrastructure
+
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_REGION: ${{ secrets.AWS_REGION }}
+      TF_VAR_snowflake_account: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+      TF_VAR_snowflake_user: ${{ secrets.SNOWFLAKE_USER }}
+      TF_VAR_snowflake_password: ${{ secrets.SNOWFLAKE_PASSWORD }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.7.0"
+
+      - name: Terraform Init
+        run: terraform init
+
+      - name: Terraform Format Check
+        run: terraform fmt -check -recursive
+
+      - name: Terraform Validate
+        run: terraform validate
+
+      - name: Terraform Plan
+        run: terraform plan -out=tfplan -no-color
+        continue-on-error: false
+
+      - name: Upload Terraform Plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-plan
+          path: infrastructure/tfplan
+
+  terraform-apply:
+    name: Terraform Apply
+    runs-on: ubuntu-latest
+    needs: [lint-and-test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment: production
+    defaults:
+      run:
+        working-directory: infrastructure
+
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_REGION: ${{ secrets.AWS_REGION }}
+      TF_VAR_snowflake_account: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+      TF_VAR_snowflake_user: ${{ secrets.SNOWFLAKE_USER }}
+      TF_VAR_snowflake_password: ${{ secrets.SNOWFLAKE_PASSWORD }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.7.0"
+
+      - name: Terraform Init
+        run: terraform init
+
+      - name: Terraform Apply
+        run: terraform apply -auto-approve
+
+  # ═══════════════════════════════════════════════════════════════════════════
+  # JOB 3 -- dbt Deploy
+  # ═══════════════════════════════════════════════════════════════════════════
+  dbt-deploy:
+    name: dbt Deploy to Production
+    runs-on: ubuntu-latest
+    needs: [lint-and-test, terraform-apply]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment: production
+    defaults:
+      run:
+        working-directory: dbt_project
+
+    env:
+      SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+      SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+      SNOWFLAKE_PASSWORD: ${{ secrets.SNOWFLAKE_PASSWORD }}
+      SNOWFLAKE_ROLE: ${{ secrets.SNOWFLAKE_ROLE }}
+      SNOWFLAKE_WAREHOUSE: ${{ secrets.SNOWFLAKE_WAREHOUSE }}
+      SNOWFLAKE_DATABASE: ${{ secrets.SNOWFLAKE_DATABASE }}
+      DBT_PROFILES_DIR: ${{ github.workspace }}/dbt_project
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dbt
+        run: |
+          python -m pip install --upgrade pip
+          pip install dbt-core==1.8.3 dbt-snowflake==1.8.3
+
+      - name: dbt deps
+        run: dbt deps
+
+      - name: dbt run (production)
+        run: dbt run --target prod --full-refresh
+
+      - name: dbt test (production)
+        run: dbt test --target prod
+
+      - name: dbt docs generate
+        run: dbt docs generate --target prod
+
+      - name: Upload dbt docs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dbt-docs
+          path: |
+            dbt_project/target/catalog.json
+            dbt_project/target/manifest.json
+            dbt_project/target/index.html
+
+  # ═══════════════════════════════════════════════════════════════════════════
+  # JOB 4 -- Deploy Dashboard
+  # ═══════════════════════════════════════════════════════════════════════════
+  deploy-dashboard:
+    name: Deploy Streamlit Dashboard
+    runs-on: ubuntu-latest
+    needs: [dbt-deploy]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment: production
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.DOCKER_REGISTRY }}
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Extract metadata (tags, labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.DOCKER_REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha
+            type=ref,event=branch
+            latest
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: Dockerfile.streamlit
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

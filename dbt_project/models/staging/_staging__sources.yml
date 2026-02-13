@@ -1,0 +1,177 @@
+version: 2
+
+sources:
+  - name: raw
+    description: >
+      Raw data from the Brazilian E-Commerce (Olist) dataset loaded into Snowflake.
+      Contains order, customer, seller, product, payment, review, and geolocation data.
+    database: "{{ var('raw_database') }}"
+    schema: "{{ var('raw_schema') }}"
+    freshness:
+      warn_after:
+        count: 24
+        period: hour
+      error_after:
+        count: 48
+        period: hour
+    loaded_at_field: _loaded_at
+
+    tables:
+      - name: orders
+        identifier: raw_orders
+        description: >
+          Main orders table. Each row represents one customer order with status
+          and timestamp information for the order lifecycle.
+        columns:
+          - name: order_id
+            description: Unique identifier for each order.
+          - name: customer_id
+            description: Foreign key to the customers table.
+          - name: order_status
+            description: >
+              Status of the order (delivered, shipped, canceled, unavailable,
+              invoiced, processing, created, approved).
+          - name: order_purchase_timestamp
+            description: Timestamp when the order was placed by the customer.
+          - name: order_approved_at
+            description: Timestamp when the payment was approved.
+          - name: order_delivered_carrier_date
+            description: Timestamp when the order was handed to the carrier.
+          - name: order_delivered_customer_date
+            description: Timestamp when the order was delivered to the customer.
+          - name: order_estimated_delivery_date
+            description: Estimated delivery date communicated to the customer at purchase.
+
+      - name: order_items
+        identifier: raw_order_items
+        description: >
+          Line items within each order. Each row represents one item purchased,
+          including seller, price, and freight information.
+        columns:
+          - name: order_id
+            description: Foreign key to the orders table.
+          - name: order_item_id
+            description: Sequential number identifying the item within the order.
+          - name: product_id
+            description: Foreign key to the products table.
+          - name: seller_id
+            description: Foreign key to the sellers table.
+          - name: shipping_limit_date
+            description: Seller shipping limit date for handing the order to the carrier.
+          - name: price
+            description: Item price in BRL.
+          - name: freight_value
+            description: Freight value for the item in BRL.
+
+      - name: products
+        identifier: raw_products
+        description: >
+          Product catalog. Each row represents a unique product with category
+          and physical dimension attributes.
+        columns:
+          - name: product_id
+            description: Unique identifier for each product.
+          - name: product_category_name
+            description: Product category name in Portuguese.
+          - name: product_name_lenght
+            description: Number of characters in the product name.
+          - name: product_description_lenght
+            description: Number of characters in the product description.
+          - name: product_photos_qty
+            description: Number of product photos published.
+          - name: product_weight_g
+            description: Product weight in grams.
+          - name: product_length_cm
+            description: Product length in centimeters.
+          - name: product_height_cm
+            description: Product height in centimeters.
+          - name: product_width_cm
+            description: Product width in centimeters.
+
+      - name: customers
+        identifier: raw_customers
+        description: >
+          Customer data. Each row represents a unique customer with geographic
+          information.
+        columns:
+          - name: customer_id
+            description: >
+              Key to the orders dataset. Each order has a unique customer_id.
+          - name: customer_unique_id
+            description: Unique identifier for the customer across orders.
+          - name: customer_zip_code_prefix
+            description: First five digits of the customer zip code.
+          - name: customer_city
+            description: Customer city name.
+          - name: customer_state
+            description: Customer state abbreviation (2 letters).
+
+      - name: sellers
+        identifier: raw_sellers
+        description: >
+          Seller data. Each row represents a unique seller with geographic
+          information.
+        columns:
+          - name: seller_id
+            description: Unique identifier for each seller.
+          - name: seller_zip_code_prefix
+            description: First five digits of the seller zip code.
+          - name: seller_city
+            description: Seller city name.
+          - name: seller_state
+            description: Seller state abbreviation (2 letters).
+
+      - name: payments
+        identifier: raw_payments
+        description: >
+          Order payment information. Each row represents one payment installment
+          for an order. An order may have multiple payment methods.
+        columns:
+          - name: order_id
+            description: Foreign key to the orders table.
+          - name: payment_sequential
+            description: Sequential number for multiple payments on the same order.
+          - name: payment_type
+            description: Payment method (credit_card, boleto, voucher, debit_card).
+          - name: payment_installments
+            description: Number of installments chosen by the customer.
+          - name: payment_value
+            description: Payment value in BRL.
+
+      - name: reviews
+        identifier: raw_reviews
+        description: >
+          Order reviews submitted by customers. Each row represents one review
+          for an order.
+        columns:
+          - name: review_id
+            description: Unique identifier for the review.
+          - name: order_id
+            description: Foreign key to the orders table.
+          - name: review_score
+            description: Customer satisfaction score from 1 to 5.
+          - name: review_comment_title
+            description: Title of the review left by the customer (in Portuguese).
+          - name: review_comment_message
+            description: Message body of the review left by the customer (in Portuguese).
+          - name: review_creation_date
+            description: Date when the review survey was sent to the customer.
+          - name: review_answer_timestamp
+            description: Timestamp when the customer submitted the review.
+
+      - name: geolocation
+        identifier: raw_geolocation
+        description: >
+          Brazilian zip code geolocation data. Each row represents a zip code prefix
+          with latitude, longitude, and city/state information.
+        columns:
+          - name: geolocation_zip_code_prefix
+            description: First five digits of the zip code.
+          - name: geolocation_lat
+            description: Latitude coordinate.
+          - name: geolocation_lng
+            description: Longitude coordinate.
+          - name: geolocation_city
+            description: City name.
+          - name: geolocation_state
+            description: State abbreviation (2 letters).

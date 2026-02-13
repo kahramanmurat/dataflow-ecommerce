@@ -1,0 +1,121 @@
+-- =============================================================================
+-- Brazilian E-Commerce (Olist) Pipeline
+-- Script: 02_schemas.sql
+-- Purpose: Create schemas inside ECOMMERCE and configure RBAC roles
+-- Run as: SYSADMIN / SECURITYADMIN
+-- Depends on: 01_databases.sql
+-- =============================================================================
+
+-- --------------------------------------------------------
+-- 1. Create schemas
+-- --------------------------------------------------------
+USE ROLE SYSADMIN;
+USE DATABASE ECOMMERCE;
+
+-- RAW – landing zone for data loaded from S3 (CSV / Parquet).
+-- Data here is untransformed; column names match the source files.
+CREATE SCHEMA IF NOT EXISTS RAW
+    COMMENT = 'Raw data loaded from S3 – no transformations applied';
+
+-- STAGING – first dbt layer. Columns are renamed, cast, and lightly cleaned.
+CREATE SCHEMA IF NOT EXISTS STAGING
+    COMMENT = 'Staging layer – cleaned and renamed by dbt (stg_ models)';
+
+-- INTERMEDIATE – business-logic joins and calculations built by dbt.
+CREATE SCHEMA IF NOT EXISTS INTERMEDIATE
+    COMMENT = 'Intermediate layer – business-logic joins and enrichment (int_ models)';
+
+-- MARTS – final consumption layer powering dashboards and ad-hoc queries.
+CREATE SCHEMA IF NOT EXISTS MARTS
+    COMMENT = 'Consumption layer – star-schema facts and dimensions (fct_/dim_ models)';
+
+-- --------------------------------------------------------
+-- 2. Create custom roles
+-- --------------------------------------------------------
+USE ROLE SECURITYADMIN;
+
+-- TRANSFORM_ROLE: used by dbt / Airflow to build models in STAGING,
+-- INTERMEDIATE, and MARTS. Has full read on RAW and read-write
+-- on the three downstream schemas.
+CREATE ROLE IF NOT EXISTS TRANSFORM_ROLE
+    COMMENT = 'Used by dbt and orchestration services to build transform models';
+
+-- ANALYTICS_ROLE: used by analysts and dashboards. Read-only access
+-- to STAGING, INTERMEDIATE, and MARTS.
+CREATE ROLE IF NOT EXISTS ANALYTICS_ROLE
+    COMMENT = 'Read-only access for analysts and BI dashboards';
+
+-- --------------------------------------------------------
+-- 3. Grant schema-level privileges to TRANSFORM_ROLE
+-- --------------------------------------------------------
+
+-- Database-level usage
+GRANT USAGE ON DATABASE ECOMMERCE TO ROLE TRANSFORM_ROLE;
+
+-- RAW: read-only (transforms should never write back to RAW)
+GRANT USAGE ON SCHEMA ECOMMERCE.RAW TO ROLE TRANSFORM_ROLE;
+GRANT SELECT ON ALL TABLES IN SCHEMA ECOMMERCE.RAW TO ROLE TRANSFORM_ROLE;
+GRANT SELECT ON FUTURE TABLES IN SCHEMA ECOMMERCE.RAW TO ROLE TRANSFORM_ROLE;
+
+-- STAGING: full control for dbt
+GRANT ALL PRIVILEGES ON SCHEMA ECOMMERCE.STAGING TO ROLE TRANSFORM_ROLE;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA ECOMMERCE.STAGING TO ROLE TRANSFORM_ROLE;
+GRANT ALL PRIVILEGES ON FUTURE TABLES IN SCHEMA ECOMMERCE.STAGING TO ROLE TRANSFORM_ROLE;
+GRANT ALL PRIVILEGES ON ALL VIEWS IN SCHEMA ECOMMERCE.STAGING TO ROLE TRANSFORM_ROLE;
+GRANT ALL PRIVILEGES ON FUTURE VIEWS IN SCHEMA ECOMMERCE.STAGING TO ROLE TRANSFORM_ROLE;
+
+-- INTERMEDIATE: full control for dbt
+GRANT ALL PRIVILEGES ON SCHEMA ECOMMERCE.INTERMEDIATE TO ROLE TRANSFORM_ROLE;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA ECOMMERCE.INTERMEDIATE TO ROLE TRANSFORM_ROLE;
+GRANT ALL PRIVILEGES ON FUTURE TABLES IN SCHEMA ECOMMERCE.INTERMEDIATE TO ROLE TRANSFORM_ROLE;
+GRANT ALL PRIVILEGES ON ALL VIEWS IN SCHEMA ECOMMERCE.INTERMEDIATE TO ROLE TRANSFORM_ROLE;
+GRANT ALL PRIVILEGES ON FUTURE VIEWS IN SCHEMA ECOMMERCE.INTERMEDIATE TO ROLE TRANSFORM_ROLE;
+
+-- MARTS: full control for dbt
+GRANT ALL PRIVILEGES ON SCHEMA ECOMMERCE.MARTS TO ROLE TRANSFORM_ROLE;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA ECOMMERCE.MARTS TO ROLE TRANSFORM_ROLE;
+GRANT ALL PRIVILEGES ON FUTURE TABLES IN SCHEMA ECOMMERCE.MARTS TO ROLE TRANSFORM_ROLE;
+GRANT ALL PRIVILEGES ON ALL VIEWS IN SCHEMA ECOMMERCE.MARTS TO ROLE TRANSFORM_ROLE;
+GRANT ALL PRIVILEGES ON FUTURE VIEWS IN SCHEMA ECOMMERCE.MARTS TO ROLE TRANSFORM_ROLE;
+
+-- --------------------------------------------------------
+-- 4. Grant schema-level privileges to ANALYTICS_ROLE
+-- --------------------------------------------------------
+
+GRANT USAGE ON DATABASE ECOMMERCE TO ROLE ANALYTICS_ROLE;
+
+-- STAGING: read-only
+GRANT USAGE ON SCHEMA ECOMMERCE.STAGING TO ROLE ANALYTICS_ROLE;
+GRANT SELECT ON ALL TABLES IN SCHEMA ECOMMERCE.STAGING TO ROLE ANALYTICS_ROLE;
+GRANT SELECT ON FUTURE TABLES IN SCHEMA ECOMMERCE.STAGING TO ROLE ANALYTICS_ROLE;
+GRANT SELECT ON ALL VIEWS IN SCHEMA ECOMMERCE.STAGING TO ROLE ANALYTICS_ROLE;
+GRANT SELECT ON FUTURE VIEWS IN SCHEMA ECOMMERCE.STAGING TO ROLE ANALYTICS_ROLE;
+
+-- INTERMEDIATE: read-only
+GRANT USAGE ON SCHEMA ECOMMERCE.INTERMEDIATE TO ROLE ANALYTICS_ROLE;
+GRANT SELECT ON ALL TABLES IN SCHEMA ECOMMERCE.INTERMEDIATE TO ROLE ANALYTICS_ROLE;
+GRANT SELECT ON FUTURE TABLES IN SCHEMA ECOMMERCE.INTERMEDIATE TO ROLE ANALYTICS_ROLE;
+GRANT SELECT ON ALL VIEWS IN SCHEMA ECOMMERCE.INTERMEDIATE TO ROLE ANALYTICS_ROLE;
+GRANT SELECT ON FUTURE VIEWS IN SCHEMA ECOMMERCE.INTERMEDIATE TO ROLE ANALYTICS_ROLE;
+
+-- MARTS: read-only
+GRANT USAGE ON SCHEMA ECOMMERCE.MARTS TO ROLE ANALYTICS_ROLE;
+GRANT SELECT ON ALL TABLES IN SCHEMA ECOMMERCE.MARTS TO ROLE ANALYTICS_ROLE;
+GRANT SELECT ON FUTURE TABLES IN SCHEMA ECOMMERCE.MARTS TO ROLE ANALYTICS_ROLE;
+GRANT SELECT ON ALL VIEWS IN SCHEMA ECOMMERCE.MARTS TO ROLE ANALYTICS_ROLE;
+GRANT SELECT ON FUTURE VIEWS IN SCHEMA ECOMMERCE.MARTS TO ROLE ANALYTICS_ROLE;
+
+-- --------------------------------------------------------
+-- 5. Role hierarchy – grant custom roles to SYSADMIN so
+--    SYSADMIN can manage objects created under them.
+-- --------------------------------------------------------
+GRANT ROLE TRANSFORM_ROLE TO ROLE SYSADMIN;
+GRANT ROLE ANALYTICS_ROLE TO ROLE SYSADMIN;
+
+-- --------------------------------------------------------
+-- Verification
+-- --------------------------------------------------------
+USE ROLE SYSADMIN;
+SHOW SCHEMAS IN DATABASE ECOMMERCE;
+SHOW GRANTS TO ROLE TRANSFORM_ROLE;
+SHOW GRANTS TO ROLE ANALYTICS_ROLE;

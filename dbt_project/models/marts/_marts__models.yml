@@ -1,0 +1,228 @@
+version: 2
+
+models:
+  - name: fct_orders
+    description: >
+      Fact table at the order grain. Contains all enriched order metrics including
+      total value, freight, item count, payment details, review score, and delivery
+      performance. This is the primary fact table for order-level analysis.
+    columns:
+      - name: order_id
+        description: Unique identifier for each order.
+        tests:
+          - unique
+          - not_null
+      - name: customer_id
+        description: Foreign key to the customers table.
+        tests:
+          - not_null
+      - name: order_status
+        description: Current status of the order.
+        tests:
+          - not_null
+      - name: purchased_at
+        description: Timestamp when the order was placed.
+        tests:
+          - not_null
+      - name: approved_at
+        description: Timestamp when the payment was approved.
+      - name: delivered_carrier_at
+        description: Timestamp when the order was handed to the carrier.
+      - name: delivered_customer_at
+        description: Timestamp when the order was delivered to the customer.
+      - name: estimated_delivery_at
+        description: Estimated delivery date communicated to the customer.
+      - name: total_order_value
+        description: Sum of all item prices in the order (BRL).
+      - name: total_freight_value
+        description: Sum of all freight charges in the order (BRL).
+      - name: total_order_amount
+        description: Total order value plus total freight (BRL).
+      - name: item_count
+        description: Number of items in the order.
+      - name: total_payment_value
+        description: Total payment value across all payment methods (BRL).
+      - name: primary_payment_type
+        description: Payment type with the highest value for the order.
+      - name: payment_installments
+        description: Maximum number of installments used on the order.
+      - name: review_score
+        description: Customer satisfaction score (1-5) for the order.
+      - name: delivery_days
+        description: Number of days between purchase and actual delivery.
+      - name: estimated_vs_actual_days
+        description: Difference in days between estimated and actual delivery.
+      - name: is_delivered_late
+        description: Boolean flag indicating if the order was delivered after the estimate.
+
+  - name: fct_revenue
+    description: >
+      Revenue fact table with daily and monthly revenue aggregations. Provides
+      order counts, total revenue, average order value, and freight totals
+      grouped by date for time-series analysis.
+    columns:
+      - name: order_date
+        description: Date the order was placed (truncated to day).
+        tests:
+          - unique
+          - not_null
+      - name: order_month
+        description: Month the order was placed (truncated to month).
+      - name: daily_order_count
+        description: Number of orders placed on this date.
+      - name: daily_revenue
+        description: Total revenue for the date (BRL).
+      - name: daily_freight
+        description: Total freight charges for the date (BRL).
+      - name: daily_avg_order_value
+        description: Average order value for the date (BRL).
+      - name: monthly_order_count
+        description: Running total of orders for the month.
+      - name: monthly_revenue
+        description: Running total of revenue for the month (BRL).
+
+  - name: dim_customers
+    description: >
+      Customer dimension table with RFM (Recency, Frequency, Monetary) segmentation.
+      Each row represents a unique customer with aggregated order metrics, geographic
+      information, and a customer segment classification.
+    columns:
+      - name: customer_unique_id
+        description: Unique identifier for the customer across all orders.
+        tests:
+          - unique
+          - not_null
+      - name: zip_code_prefix
+        description: First five digits of the customer zip code.
+      - name: city
+        description: Customer city name (uppercase).
+      - name: state
+        description: Customer state abbreviation (uppercase).
+      - name: order_count
+        description: Total number of orders placed.
+      - name: total_spend
+        description: Total amount spent (BRL).
+      - name: avg_order_value
+        description: Average order value (BRL).
+      - name: first_order_at
+        description: Timestamp of the customer's first order.
+      - name: last_order_at
+        description: Timestamp of the customer's most recent order.
+      - name: avg_review_score
+        description: Average review score given by the customer.
+      - name: recency_days
+        description: Days since the customer's last order.
+      - name: rfm_recency_score
+        description: Recency quintile score (1-5, 5 being most recent).
+      - name: rfm_frequency_score
+        description: Frequency quintile score (1-5, 5 being most frequent).
+      - name: rfm_monetary_score
+        description: Monetary quintile score (1-5, 5 being highest spend).
+      - name: rfm_segment
+        description: >
+          Customer segment based on RFM scores (Champions, Loyal Customers,
+          Potential Loyalists, At Risk, Hibernating, Lost).
+
+  - name: dim_products
+    description: >
+      Product dimension table enriched with English category translations and
+      aggregate sales metrics (total orders, total revenue, average review score).
+    columns:
+      - name: product_id
+        description: Unique identifier for each product.
+        tests:
+          - unique
+          - not_null
+      - name: product_category_name
+        description: Product category name in Portuguese.
+      - name: product_category_name_english
+        description: Product category name translated to English.
+      - name: product_name_length
+        description: Number of characters in the product name.
+      - name: product_description_length
+        description: Number of characters in the product description.
+      - name: product_photos_qty
+        description: Number of product photos published.
+      - name: product_weight_g
+        description: Product weight in grams.
+      - name: product_length_cm
+        description: Product length in centimeters.
+      - name: product_height_cm
+        description: Product height in centimeters.
+      - name: product_width_cm
+        description: Product width in centimeters.
+      - name: total_orders
+        description: Total number of orders containing this product.
+      - name: total_revenue
+        description: Total revenue generated by this product (BRL).
+      - name: avg_review_score
+        description: Average review score for orders containing this product.
+
+  - name: dim_sellers
+    description: >
+      Seller dimension table with performance metrics and tier classification.
+      Each row represents a unique seller with geographic info, sales metrics,
+      and a performance tier (Gold, Silver, Bronze).
+    columns:
+      - name: seller_id
+        description: Unique identifier for the seller.
+        tests:
+          - unique
+          - not_null
+      - name: zip_code_prefix
+        description: First five digits of the seller zip code.
+      - name: city
+        description: Seller city name (uppercase).
+      - name: state
+        description: Seller state abbreviation (uppercase).
+      - name: order_count
+        description: Total number of orders fulfilled by the seller.
+      - name: total_revenue
+        description: Total revenue generated by the seller (BRL).
+      - name: avg_delivery_days
+        description: Average delivery time in days.
+      - name: avg_review_score
+        description: Average review score received.
+      - name: product_count
+        description: Number of distinct products sold.
+      - name: performance_tier
+        description: >
+          Seller performance tier based on revenue and review score
+          (Gold, Silver, Bronze).
+
+  - name: dim_dates
+    description: >
+      Date dimension table generated using dbt_utils.date_spine. Contains a
+      comprehensive set of date attributes for time-based analysis including
+      day of week, month, quarter, year, and fiscal period flags.
+    columns:
+      - name: date_key
+        description: Date in YYYYMMDD integer format, used as the surrogate key.
+        tests:
+          - unique
+          - not_null
+      - name: date_day
+        description: The calendar date.
+        tests:
+          - unique
+          - not_null
+      - name: day_of_week
+        description: Day of week number (0=Monday, 6=Sunday in Snowflake ISO).
+      - name: day_of_week_name
+        description: Day of week name (Monday, Tuesday, etc.).
+      - name: day_of_month
+        description: Day of the month (1-31).
+      - name: day_of_year
+        description: Day of the year (1-366).
+      - name: week_of_year
+        description: ISO week number of the year.
+      - name: month_number
+        description: Month number (1-12).
+      - name: month_name
+        description: Full month name (January, February, etc.).
+      - name: quarter_number
+        description: Quarter number (1-4).
+      - name: year_number
+        description: Four-digit year.
+      - name: is_weekend
+        description: Boolean flag for Saturday and Sunday.
